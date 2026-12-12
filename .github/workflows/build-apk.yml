@@ -1,4 +1,4 @@
-name: Build Android APK & Play Release
+name: Build Android APK
 
 on:
   push:
@@ -27,7 +27,7 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: Add Android platform & apply icon + permissions
+      - name: Add Android platform and configure
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
@@ -36,10 +36,26 @@ jobs:
             rm -rf android/app/src/main/res/mipmap-anydpi-v26
             cp -r android-icons/* android/app/src/main/res/
           fi
-          node -e "const fs=require('fs'),p='android/app/src/main/AndroidManifest.xml';let t=fs.readFileSync(p,'utf8');['android.permission.RECORD_AUDIO','android.permission.MODIFY_AUDIO_SETTINGS','android.permission.VIBRATE'].forEach(k=>{const tag='<uses-permission android:name=\"'+k+'\" />';if(!t.includes(k))t=t.replace('<application','    '+tag+'\n    <application');});fs.writeFileSync(p,t);"
-          node -e "const fs=require('fs'),p='android/app/build.gradle';if(fs.existsSync(p)){let t=fs.readFileSync(p,'utf8');const vc=Number(process.env.GITHUB_RUN_NUMBER||1);t=t.replace(/versionCode\s+\d+/,'versionCode '+vc).replace(/versionName\s+\"[^\"]+\"/,'versionName \"1.0.'+vc+'\"');fs.writeFileSync(p,t);}"
-          node -e "const fs=require('fs'),p='android/app/src/main/java/com/eld5la2/games/MainActivity.java';if(fs.existsSync(p)){let t=fs.readFileSync(p,'utf8');if(!t.includes('RECORD_AUDIO')){t=t.replace('public class MainActivity extends BridgeActivity {','import android.Manifest;\nimport android.content.pm.PackageManager;\nimport androidx.core.app.ActivityCompat;\nimport androidx.core.content.ContextCompat;\n\npublic class MainActivity extends BridgeActivity {\n  @Override\n  public void onStart() {\n    super.onStart();\n    if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {\n      ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, 101);\n    }\n  }');fs.writeFileSync(p,t);}}"
           npx cap sync android
+
+      - name: Add permissions and versionCode
+        run: |
+          node -e '
+          const fs = require("fs");
+          const m = "android/app/src/main/AndroidManifest.xml";
+          let t = fs.readFileSync(m, "utf8");
+          ["android.permission.RECORD_AUDIO", "android.permission.MODIFY_AUDIO_SETTINGS", "android.permission.VIBRATE"].forEach(k => {
+            if (!t.includes(k)) t = t.replace("<application", "    <uses-permission android:name=\"" + k + "\" />\n    <application");
+          });
+          fs.writeFileSync(m, t);
+          const g = "android/app/build.gradle";
+          if (fs.existsSync(g)) {
+            let gt = fs.readFileSync(g, "utf8");
+            const vc = Number(process.env.GITHUB_RUN_NUMBER || 1);
+            gt = gt.replace(/versionCode\s+\d+/, "versionCode " + vc).replace(/versionName\s+"[^"]+"/, "versionName \"1.0." + vc + "\"");
+            fs.writeFileSync(g, gt);
+          }
+          '
 
       - name: Build Debug APK
         run: |
@@ -52,28 +68,3 @@ jobs:
         with:
           name: el-d5la2-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Build Signed Release APK & AAB (if secrets configured)
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASS != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASS != '' }}
-        env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
-        run: |
-          echo "$KEYSTORE_B64" | base64 -d > android/app/release-key.jks
-          cd android
-          ./gradlew assembleRelease bundleRelease \
-            -Pandroid.injected.signing.store.file=release-key.jks \
-            -Pandroid.injected.signing.store.password="$KEYSTORE_PASS" \
-            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
-            -Pandroid.injected.signing.key.password="$KEY_PASS"
-
-      - name: Upload Release APK & AAB Artifacts
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASS != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASS != '' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: el-d5la2-release
-          path: |
-            android/app/build/outputs/apk/release/*.apk
-            android/app/build/outputs/bundle/release/*.aab
